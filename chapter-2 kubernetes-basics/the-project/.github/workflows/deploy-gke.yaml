@@ -1,0 +1,70 @@
+name: Build and deploy Todo to GKE
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: ${{ secrets.GKE_PROJECT }}
+  GKE_CLUSTER: dwk-cluster
+  GKE_ZONE:  asia-south1
+  REGISTRY: asia-south1-docker.pkg.dev
+  REPOSITORY: dwk-repository
+  IMAGE: todo-app
+  SERVICE: todo-app-dep
+  BRANCH: ${{ github.ref_name }}
+  NS: project
+
+jobs:
+  build-publish-deploy:
+    name: Build, publish and deploy
+    runs-on: ubuntu-latest
+    environment: GKE_PROJECT
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: "${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}"
+          service_account: "${{ secrets.SERVICE_ACCOUNT }}"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: "${{ env.GKE_CLUSTER }}"
+          project_id: "${{ env.PROJECT_ID }}"
+          location: "${{ env.GKE_ZONE }}"
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "$REGISTRY" --quiet
+
+      - name: Form unique image tag
+        run: |
+          echo "IMAGE_TAG=$REGISTRY/$PROJECT_ID/$REPOSITORY/$IMAGE:$BRANCH-$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: docker build --tag "$IMAGE_TAG" .
+
+      - name: Push image
+        run: docker push "$IMAGE_TAG"
+
+      - name: Set up Kustomize
+        uses: imranismail/setup-kustomize@v3
+
+      - name: Deploy to GKE
+        run: |
+          kustomize edit set image HUGONAING/TODO-APP="$IMAGE_TAG"
+          kustomize build . | kubectl apply -f -
+          kubectl rollout status deployment "$SERVICE" -n "$NS" --timeout=120s
+          kubectl get services -o wide

@@ -4,6 +4,8 @@ metadata:
   name: todo-backend-dep
   namespace: project
 spec:
+  strategy: 
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
