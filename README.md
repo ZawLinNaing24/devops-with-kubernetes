@@ -37,3 +37,4 @@
 - [Exercise 3.4](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.4)
 - [Exercise 3.5](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.5)
 - [Exercise 3.6](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.6)
+- [Exercise 3.7](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.7)
