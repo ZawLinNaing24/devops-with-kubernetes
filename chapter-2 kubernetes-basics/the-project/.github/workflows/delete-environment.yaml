@@ -1,0 +1,56 @@
+name: Delete Environment on Branch Deletion
+
+on:
+  delete: # branch သို့မဟုတ် tag ဖျက်လိုက်တဲ့အခါ trigger ဖြစ်မယ်
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: ${{ secrets.GKE_PROJECT }}
+  GKE_CLUSTER: dwk-cluster
+  GKE_ZONE: asia-south1
+
+jobs:
+  delete-namespace:
+    name: Delete Namespace
+    runs-on: ubuntu-latest
+    environment: GKE_PROJECT
+
+    # Branch ဖျက်တာမှသာ အလုပ်လုပ်အောင် ကန့်သတ်ထားတယ် (tag ဖျက်တာ မလုပ်ဘူး)
+    if: github.event.ref_type == 'branch'
+
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: "${{ secrets.WORKLOAD_IDENTITY_PROVIDER }}"
+          service_account: "${{ secrets.SERVICE_ACCOUNT }}"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: "${{ env.GKE_CLUSTER }}"
+          project_id: "${{ env.PROJECT_ID }}"
+          location: "${{ env.GKE_ZONE }}"
+
+      - name: Delete the namespace
+        run: |
+          # ဖျက်လိုက်တဲ့ branch နာမည်
+          BRANCH=${{ github.event.ref }}
+
+          # main ဆိုရင် "project" namespace ကို ဖျက်မယ်
+          if [ "$BRANCH" = "main" ]; then
+            NAMESPACE="project"
+          else
+            NAMESPACE="$BRANCH"
+          fi
+
+          echo "Deleting namespace: $NAMESPACE (from branch: $BRANCH)"
+
+          # Namespace ရှိရင် ဖျက်မယ်၊ မရှိရင် error မတက်အောင် || true ထည့်ထားတယ်
+          kubectl delete namespace "$NAMESPACE" --wait=false || true
