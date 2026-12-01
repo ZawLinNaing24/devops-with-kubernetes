@@ -3,7 +3,7 @@ name: Build and deploy Todo to GKE
 on:
   push:
     branches:
-      - main
+      - '**'
 
 permissions:
   contents: read
@@ -12,13 +12,12 @@ permissions:
 env:
   PROJECT_ID: ${{ secrets.GKE_PROJECT }}
   GKE_CLUSTER: dwk-cluster
-  GKE_ZONE:  asia-south1
+  GKE_ZONE: asia-south1
   REGISTRY: asia-south1-docker.pkg.dev
   REPOSITORY: dwk-repository
   IMAGE: todo-app
   SERVICE: todo-app-dep
   BRANCH: ${{ github.ref_name }}
-  NS: project
 
 jobs:
   build-publish-deploy:
@@ -64,7 +63,41 @@ jobs:
 
       - name: Deploy to GKE
         run: |
+        #   Branch နာမည် ထုတ်ယူ
+          BRANCH=${GITHUB_REF#refs/heads/}
+
+          # main ဆိုရင် "project" namespace သုံးမယ်
+          # တခြား branch ဆိုရင် branch နာမည်ကိုပဲ namespace အဖြစ် သုံးမယ်
+
+          if [ "$BRANCH" = "main" ]; then
+            NAMESPACE="project"
+          else
+            NAMESPACE="$BRANCH"
+          fi
+
+          echo "========================================="
+          echo "Branch    : $BRANCH"
+          echo "Namespace : $NAMESPACE"
+          echo "Image     : $IMAGE_TAG"
+          echo "========================================="
+
+          # Namespace မရှိရင် ဖန်တီး
+          kubectl create namespace "$NAMESPACE" || true
+
+          # Current context ကို အဲဒီ namespace သို့ ပြောင်း
+          kubectl config set-context --current --namespace="$NAMESPACE"
+
+          # Kustomize မှာ namespace သတ်မှတ်
+          kustomize edit set namespace "$NAMESPACE"
+
+          # Image ပြောင်း
           kustomize edit set image HUGONAING/TODO-APP="$IMAGE_TAG"
+
+          # Deploy လုပ်
           kustomize build . | kubectl apply -f -
-          kubectl rollout status deployment "$SERVICE" -n "$NS" --timeout=120s
+
+          # Rollout ပြီးဆုံးသည်အထိ စောင့်
+          kubectl rollout status deployment "$SERVICE" --timeout=120s
+
+          # Service တွေ ကြည့်
           kubectl get services -o wide
