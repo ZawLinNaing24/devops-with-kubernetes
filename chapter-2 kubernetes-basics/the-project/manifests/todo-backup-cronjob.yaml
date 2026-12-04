@@ -1,0 +1,81 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: todo-db-backup
+  namespace: project
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        spec:
+          restartPolicy: OnFailure
+          initContainers:
+            - name: create-postgres-dump
+              image: postgres:16
+              env:
+                - name: PGHOST
+                  value: todo-postgres-svc
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  value: postgres
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: todo-backend-secret
+                      key: POSTGRES_PASSWORD
+                - name: PGDATABASE
+                  value: postgres
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  timestamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+                  filename="todo-${timestamp}.dump"
+
+                  pg_dump \
+                    --format=custom \
+                    --file="/backup/${filename}"
+
+                  echo "${filename}" > /backup/filename
+              volumeMounts:
+                - name: backup-files
+                  mountPath: /backup
+
+          containers:
+            - name: upload-backup-to-gcs
+              image: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+              env:
+                - name: BUCKET_NAME
+                  value: "dwk-backup-bucket"
+                - name: GOOGLE_APPLICATION_CREDENTIALS
+                  value: /var/secrets/google/key.json
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  filename=$(cat /backup/filename)
+
+                  gcloud storage cp \
+                    "/backup/${filename}" \
+                    "gs://${BUCKET_NAME}/todo-backups/${filename}"
+              volumeMounts:
+                - name: backup-files
+                  mountPath: /backup
+                - name: gcs-credentials
+                  mountPath: /var/secrets/google
+                  readOnly: true
+
+          volumes:
+            - name: backup-files
+              emptyDir: {}
+            - name: gcs-credentials
+              secret:
+                secretName: gcs-backup-credentials
