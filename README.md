@@ -73,3 +73,4 @@ DIY Cons
 - Need to understand about the kubernetes in deep dive.
 - [Exercise 3.9](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.9)
 - [Exercise 3.10](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.10)
+- [Exercise 3.11](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.11)
