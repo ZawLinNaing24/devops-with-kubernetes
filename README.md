@@ -74,3 +74,12 @@ DIY Cons
 - [Exercise 3.9](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.9)
 - [Exercise 3.10](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.10)
 - [Exercise 3.11](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.11)
+
+## GKE logs
+
+After creating a todo-app on GKE cluster`, the backend log is visible
+in Google Cloud Logs Explorer.
+
+![Todo creation log](images/exe-3.12-ss.png)
+
+- [Exercise 3.12](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.12)
