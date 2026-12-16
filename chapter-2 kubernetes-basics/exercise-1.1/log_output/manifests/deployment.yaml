@@ -30,7 +30,7 @@ spec:
               mountPath: /usr/src/app/files
 
         - name: reader
-          image: hugonaing/log-reader:v2.5
+          image: hugonaing/log-reader:v4.1
           imagePullPolicy: Always
           # Environment variable (MESSAGE) ထည့်သွင်းပါ
           env:
@@ -48,4 +48,12 @@ spec:
               mountPath: /usr/src/app/config
           ports: 
             - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
 

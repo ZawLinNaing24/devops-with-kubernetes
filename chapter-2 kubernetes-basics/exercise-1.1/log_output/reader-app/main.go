@@ -1,30 +1,29 @@
 package main
 
 import (
-	
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
-	"fmt"
 	"strings"
-	"io"
+	"time"
 )
 
-const logFilePath = "/usr/src/app/files/log.txt";
-const configFilePath = "/usr/src/app/config/information.txt"
+const (
+	logFilePath    = "/usr/src/app/files/log.txt"
+	configFilePath = "/usr/src/app/config/information.txt"
+)
 
 func statusHandler(w http.ResponseWriter, r *http.Request) {
-	// Writer ရေးနေတဲ့ Shared File ကို လှမ်းဖတ်မယ်
-	
 	// ၁။ Log File (Writer က ရေးထားသည်) ကို ဖတ်ပါ
 	logData, err := os.ReadFile(logFilePath)
 	if err != nil {
-		// Log ဖိုင် မရှိသေးပါက Error ပြမည်
 		http.Error(w, "Log file not generated yet...", http.StatusNotFound)
 		return
 	}
 
-	// ၂။ ConfigMap မွ Mounted File (information.txt) ကို ဖတ်ပါ
+	// ၂။ ConfigMap မှ Mounted File (information.txt) ကို ဖတ်ပါ
 	fileContentBytes, err := os.ReadFile(configFilePath)
 	fileText := ""
 	if err == nil {
@@ -36,23 +35,31 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 	// ၃။ Environment Variable (MESSAGE) ကို ဖတ်ပါ
 	messageEnv := os.Getenv("MESSAGE")
 
-	// ၄။ Ping-pong Count ဖိုင်ကို ဖတ်
-	pingCount := "0" // Ping-pong ဖိုင် မရှိသေးပါက (သို့) မဖတ်နိုင်ပါက Default '0' ဟု သတ်မှတ်မည်
-	
-	// Environment variable မရှိပါက Default 'http://pingpong-svc:8080/count' ကို သုံးမည်
+	// ၄။ Ping-pong Count ကို HTTP endpoint မှ ဖတ်ပါ (Timeout 2s ဖြင့်)
+	pingCount := "0"
 	pingPongURL := os.Getenv("PINGPONG_URL")
 	if pingPongURL == "" {
 		pingPongURL = "http://pingpong-svc:8080/count"
 	}
-	resp, err := http.Get(pingPongURL)
+
+	client := http.Client{
+		Timeout: 2 * time.Second,
+	}
+
+	resp, err := client.Get(pingPongURL)
 	if err == nil {
 		defer resp.Body.Close()
-		body, readErr := io.ReadAll(resp.Body)
-		if readErr == nil {
-			pingCount = strings.TrimSpace(string(body))
+		if resp.StatusCode == http.StatusOK {
+			body, readErr := io.ReadAll(resp.Body)
+			if readErr == nil {
+				pingCount = strings.TrimSpace(string(body))
+			} else {
+				log.Printf("Error reading ping count response body: %v", readErr)
+			}
+		} else {
+			log.Printf("Ping-pong returned non-200 status (%d) from %s", resp.StatusCode, pingPongURL)
 		}
 	} else {
-		// Ping Pong service ကို လှမ်းခေါ်လို့ မရပါက Log ထဲ အမှားရိုက်ပြမည် (Default '0' ပဲ ပြထားမည်)
 		log.Printf("Error fetching ping count from %s: %v", pingPongURL, err)
 	}
 
@@ -63,10 +70,32 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 		strings.TrimSpace(string(logData)),
 		pingCount,
 	)
-	// ဖတ်လို့ရတဲ့ စာကို Browser / curl ဆီ ပြန်ပို့မယ်
+
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(responseText))
+	_, _ = w.Write([]byte(responseText))
+}
+
+func checkHealthzHandler(w http.ResponseWriter, r *http.Request) {
+	client := http.Client{
+		Timeout: 2 * time.Second,
+	}
+
+	// pingpong-svc ရဲ့ Port ကို လိုအပ်သလို ညှိပါ (ဥပမာ :8080)
+	resp, err := client.Get("http://pingpong-svc:8080/healthz")
+	if err != nil {
+		http.Error(w, "ping-pong is not reachable", http.StatusServiceUnavailable)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, "ping-pong is not ready", http.StatusServiceUnavailable)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("OK"))
 }
 
 func main() {
@@ -76,6 +105,7 @@ func main() {
 	}
 
 	http.HandleFunc("/", statusHandler)
+	http.HandleFunc("/healthz", checkHealthzHandler)
 
 	log.Printf("Reader Server is listening on port %s...", port)
 	if err := http.ListenAndServe(":"+port, nil); err != nil {

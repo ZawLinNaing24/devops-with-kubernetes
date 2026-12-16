@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,65 +21,92 @@ func main() {
 	}
 
 	var pool *pgxpool.Pool
-	var err error
+	var dbReady atomic.Bool
 
-	// App-level Connection Retry Loop (pgxpool ဖြင့် Database ချိတ်ဆက်ရန် စောင့်ဆိုင်းခြင်း)
-	for {
-		pool, err = pgxpool.New(ctx, databaseURL)
-		if err == nil {
-			err = pool.Ping(ctx)
+	// Background Goroutine ဖြင့် Database ချိတ်ဆက်ခြင်းနှင့် Table ပြင်ဆင်ခြင်း
+	go func() {
+		for {
+			p, err := pgxpool.New(ctx, databaseURL)
 			if err == nil {
-				log.Println("Connected to PostgreSQL successfully using pgxpool!")
-				break
+				if err = p.Ping(ctx); err == nil {
+					_, err = p.Exec(ctx, `
+						CREATE TABLE IF NOT EXISTS ping_pongs (
+							id INTEGER PRIMARY KEY,
+							count INTEGER NOT NULL
+						)
+					`)
+					if err == nil {
+						_, err = p.Exec(ctx, `
+							INSERT INTO ping_pongs (id, count)
+							VALUES (1, 0)
+							ON CONFLICT (id) DO NOTHING
+						`)
+					}
+
+					if err == nil {
+						pool = p
+						dbReady.Store(true)
+						log.Println("Connected to PostgreSQL and initialized schema successfully!")
+						return
+					}
+					log.Printf("Failed to initialize schema: %v", err)
+				}
+				p.Close()
 			}
-			pool.Close()
+
+			log.Println("waiting for PostgreSQL...")
+			time.Sleep(2 * time.Second)
+		}
+	}()
+
+	ensureDBReady := func(w http.ResponseWriter) bool {
+		if !dbReady.Load() || pool == nil {
+			http.Error(w, "Database not ready", http.StatusServiceUnavailable)
+			return false
+		}
+		return true
+	}
+
+	// ReadinessProbe Endpoint (/healthz)
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if !ensureDBReady(w) {
+			return
 		}
 
-		log.Println("waiting for PostgreSQL...")
-		time.Sleep(2 * time.Second)
-	}
-	defer pool.Close()
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
 
-	// ဇယားမရှိပါက ဖန်တီးခြင်း
-	_, err = pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS ping_pongs (
-			id INTEGER PRIMARY KEY,
-			count INTEGER NOT NULL
-		)
-	`)
-	if err != nil {
-		log.Fatalf("Failed to create table: %v", err)
-	}
+		if err := pool.Ping(pingCtx); err != nil {
+			http.Error(w, "Database unreachable", http.StatusServiceUnavailable)
+			return
+		}
 
-	// Initial row (id = 1, count = 0) ထည့်သွင်းခြင်း
-	_, err = pool.Exec(ctx, `
-		INSERT INTO ping_pongs (id, count)
-		VALUES (1, 0)
-		ON CONFLICT (id) DO NOTHING
-	`)
-	if err != nil {
-		log.Fatalf("Failed to initialize row: %v", err)
-	}
-
-	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	}) 
-	
-	// 1. /pingpong Endpoint: Request ရောက်တိုင်း count ကို Database ထဲတွင် တိုးမည်
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request){
-		// w.WriteHeader(http.StatusOK)
-		// w.Write([]byte("OK"))
+		_, _ = w.Write([]byte("OK"))
+	})
+
+	// 1. Root / Ping-pong Endpoint: Request ရောက်တိုင်း count ကို Database ထဲတွင် တိုးမည်
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		if !ensureDBReady(w) {
+			return
+		}
+
+		reqCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
 
 		var count int
-		err := pool.QueryRow(ctx, `
+		err := pool.QueryRow(reqCtx, `
 			UPDATE ping_pongs
 			SET count = count + 1
 			WHERE id = 1
 			RETURNING count
 		`).Scan(&count)
 		if err != nil {
-			log.Printf("Database error on /pingpong: %v", err)
+			log.Printf("Database error on /: %v", err)
 			http.Error(w, "database error", http.StatusInternalServerError)
 			return
 		}
@@ -88,8 +116,15 @@ func main() {
 
 	// 2. /count Endpoint: Database ထဲရှိ လက်ရှိ count တန်ဖိုးကို ထုတ်ပေးမည်
 	http.HandleFunc("/count", func(w http.ResponseWriter, r *http.Request) {
+		if !ensureDBReady(w) {
+			return
+		}
+
+		reqCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+
 		var count int
-		err := pool.QueryRow(ctx, `
+		err := pool.QueryRow(reqCtx, `
 			SELECT count FROM ping_pongs WHERE id = 1
 		`).Scan(&count)
 		if err != nil {
@@ -101,8 +136,13 @@ func main() {
 		fmt.Fprintf(w, "%d", count)
 	})
 
-	log.Println("Ping-pong app listening on port 8080...")
-	if err := http.ListenAndServe(":8080", nil); err != nil {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	log.Printf("Ping-pong app listening on port %s...", port)
+	if err := http.ListenAndServe(":"+port, nil); err != nil {
 		log.Fatalf("Server failed to start: %v", err)
 	}
 }

@@ -14,7 +14,7 @@ resources:
 images:
   - name: HUGONAING/PING-PONG
     newName: hugonaing/ping-pong
-    newTag: v3.2
+    newTag: v4.1
 
 
 # Apply a label to all resources while keeping original selectors untouched
