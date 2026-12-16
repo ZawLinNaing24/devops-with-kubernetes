@@ -83,4 +83,6 @@ in Google Cloud Logs Explorer.
 ![Todo creation log](images/exe-3.12-ss.png)
 
 - [Exercise 3.12](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/3.12)
+
 - [Exercise 4.1](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.1)
+- [Exercise 4.2](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.2)
