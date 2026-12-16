@@ -100,6 +100,7 @@ const indexTemplate = `
         <button type="submit">Send</button>
     </form>
 
+
     <ul>
         {{range .}}
             <li>{{.Text}}</li>
@@ -107,10 +108,99 @@ const indexTemplate = `
             <li>No todos available</li>
         {{end}}
     </ul>
+
+	<form action="/break" method="POST" style="margin-top: 12px;">
+    	<button type="submit">Break the app</button>
+	</form>
 </body>
 </html>
 `;
 
+
+func breakHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Frontend server က backend server ဆီ request ပို့မည်
+	resp, err := http.Post(
+		getBackendURL()+"/break",
+		"application/json",
+		nil,
+	)
+	if err != nil {
+		log.Printf("Error breaking backend: %v", err)
+		http.Error(w, "Could not break backend", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		http.Error(
+			w,
+			fmt.Sprintf("Backend returned status: %s", resp.Status),
+			http.StatusBadGateway,
+		)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+
+	fmt.Fprintln(w, `
+	<!DOCTYPE html>
+	<html>
+	<head>
+		<meta charset="UTF-8">
+		<title>App Broken</title>
+	</head>
+	<body>
+		<h1>Break request sent</h1>
+		<p>The backend is now unhealthy.</p>
+		<p>Kubernetes should restart the backend pod soon.</p>
+	</body>
+	</html>`)
+}
+
+func frontendHealthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "method not allowed",
+		})
+		return
+	}
+
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+	}
+
+	resp, err := client.Get(getBackendURL() + "/healthz")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "unhealthy",
+		})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "unhealthy",
+		})
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"status": "ok",
+	})
+}
 // Main HTML Page Handler (`/`)
 func indexHandler(w http.ResponseWriter, r *http.Request) {
 	backendURL := getBackendURL()
@@ -147,9 +237,33 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 
 	if err == nil {
 		defer resp.Body.Close()
-		_ = json.NewDecoder(resp.Body).Decode(&todos)
+
+		if resp.StatusCode != http.StatusOK {
+			http.Error(
+				w,
+				"Backend is unhealthy",
+				http.StatusBadGateway,
+			)
+			return
+		}
+
+		if err := json.NewDecoder(resp.Body).Decode(&todos); err != nil {
+			http.Error(
+				w,
+				"Failed to decode backend response",
+				http.StatusBadGateway,
+			)
+			return
+		}
 	} else {
 		log.Printf("Error fetching todos from backend: %v", err)
+
+		http.Error(
+			w,
+			"Backend is unavailable",
+			http.StatusBadGateway,
+		)
+		return
 	}
 
 	// ၃။ Template ထဲ Todos ထည့်သွင်း၍ HTML Render လုပ်ခြင်း
@@ -163,6 +277,8 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 	tmpl.Execute(w, todos)
 }
 
+
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -172,8 +288,9 @@ func main() {
 	// http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 	// 	fmt.Fprintf(w, "Todo App v1.5")
 	// })
-
+	http.HandleFunc("/healthz", frontendHealthHandler)
 	http.HandleFunc("/image.jpg", imageHandler)
+	http.HandleFunc("/break", breakHandler)
 	http.HandleFunc("/", indexHandler)
 
 	// Exercise 1.2 လိုအပ်ချက်: "Server started in port NNNN"

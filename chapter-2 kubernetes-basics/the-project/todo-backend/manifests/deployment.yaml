@@ -32,6 +32,30 @@ spec:
           imagePullPolicy: Always
           ports: 
             - containerPort: 5000
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 5000
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5000
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5000
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 1
+            
           env: 
             - name: DATABASE_URL
               valueFrom:

@@ -13,4 +13,4 @@ resources:
 images:
   - name: HUGONAING/TODO-APP          # <-- deployment.yaml ထဲက ယာယီနာမည်ကို ရှာမယ်
     newName: hugonaing/to-do-app   # <-- ဒီ Image အစစ်နဲ့ အစားထိုးမယ်
-    newTag:  "1.8"
+    newTag:  "4.2"

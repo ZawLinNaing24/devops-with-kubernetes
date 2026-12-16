@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 	"time"
-
+	"sync/atomic"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,6 +15,8 @@ type Todo struct {
 	ID   int    `json:"id"`
 	Text string `json:"text"`
 }
+
+var isHealthy atomic.Bool
 
 func main() {
 	ctx := context.Background()
@@ -54,6 +56,70 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create table: %v", err)
 	}
+	// Database connection နှင့် table အဆင်ပြေပြီးမှ healthy ဖြစ်စေမည်
+	isHealthy.Store(true)
+
+	// Kubernetes liveness/readiness probe အတွက် health endpoint
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"status": "method not allowed",
+			})
+			return
+		}
+
+		// Break button နှိပ်ထားလျှင် unhealthy ပြန်ပေးမည်
+		if !isHealthy.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"status": "unhealthy",
+			})
+			return
+		}
+
+		// Database connection တကယ်ရနေသေးလား စစ်မည်
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := pool.Ping(pingCtx); err != nil {
+			log.Printf("Health check database ping failed: %v", err)
+
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"status": "unhealthy",
+			})
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "ok",
+		})
+	})
+
+	// App ကို intentionally break လုပ်ရန် endpoint
+	http.HandleFunc("/break", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"status": "method not allowed",
+			})
+			return
+		}
+
+		// နောက်ထပ် health check များအားလုံး 500 ပြန်ပေးစေမည်
+		isHealthy.Store(false)
+
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status": "app marked unhealthy",
+		})
+	})
 
 	http.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -63,6 +129,11 @@ func main() {
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		if !isHealthy.Load() {
+			http.Error(w, "application is unhealthy", http.StatusServiceUnavailable)
 			return
 		}
 
