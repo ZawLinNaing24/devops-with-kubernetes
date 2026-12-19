@@ -86,3 +86,7 @@ in Google Cloud Logs Explorer.
 
 - [Exercise 4.1](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.1)
 - [Exercise 4.2](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.2)
+
+## Exercise 4.3 answer => count(kube_pod_info{namespace="monitoring", created_by_kind="StatefulSet"})
+
+- [Exercise 4.3](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.3)
