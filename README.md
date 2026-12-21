@@ -91,3 +91,4 @@ in Google Cloud Logs Explorer.
 
 - [Exercise 4.3](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.3)
 - [Exercise 4.4](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.4)
+- [Exercise 4.5](https://github.com/ZawLinNaing24/devops-with-kubernetes/tree/4.5)
