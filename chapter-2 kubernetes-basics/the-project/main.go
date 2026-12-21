@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"time"
+	"strconv"
 )
 const (
 	imageDir  = "/usr/src/app/files"
@@ -19,6 +20,7 @@ const (
 type Todo struct {
 	ID   int    `json:"id"`
 	Text string `json:"text"`
+	Done bool   `json:"done"` 
 }
 
 func getBackendURL() string {
@@ -49,7 +51,7 @@ func fetchAndCacheImage() error {
 
 	// ၂။ ဖိုင်မရှိသေးပါက (သို့) ၁၀ မိနစ်ကျော်သွားပါက Picsum မှ ပုံအသစ် ဒေါင်းလုဒ်ဆွဲမည်
 	log.Println("Fetching a new image from Lorem Picsum...")
-	imageURL := getImageURL();
+	imageURL := getImageURL()
 	resp, err := http.Get(imageURL)
 	if err != nil {
 		return fmt.Errorf("failed to fetch image: %w", err)
@@ -88,7 +90,13 @@ const indexTemplate = `
         img { width: 100%; height: auto; border-radius: 8px; margin-bottom: 20px; }
         input[type="text"] { width: 70%; padding: 8px; font-size: 14px; }
         button { padding: 8px 12px; font-size: 14px; cursor: pointer; }
-        ul { margin-top: 20px; line-height: 1.6; }
+        ul { margin-top: 12px; line-height: 1.6; list-style: none; padding-left: 0; }
+		li.todo { display: flex; align-items: center; justify-content: space-between;
+                  gap: 12px; padding: 6px 0; border-bottom: 1px solid #eee; }
+        .todo-text.done { text-decoration: line-through; color: #888; }
+        .done-label { color: #2e7d32; font-weight: bold; font-size: 13px; white-space: nowrap; }
+        form.inline { margin: 0; }
+        form.inline button { padding: 4px 10px; font-size: 13px; white-space: nowrap; }
     </style>
 </head>
 <body>
@@ -100,10 +108,23 @@ const indexTemplate = `
         <button type="submit">Send</button>
     </form>
 
-
+	<h2>Todos</h2>
     <ul>
         {{range .}}
-            <li>{{.Text}}</li>
+            <li class="todo">
+                <span class="todo-text{{if .Done}} done{{end}}">{{.Text}}</span>
+
+                {{if .Done}}
+                    // <!-- ပြီးသွားသော Todo အတွက် ခလုတ်မပြတော့ဘဲ "Done" စာသားသာပြမည် -->
+                    <span class="done-label">Done</span>
+                {{else}}
+                    // <!-- မပြီးသေးသော Todo အတွက် "Mark done" ခလုတ်ပြမည် -->
+                    <form class="inline" action="/todos/done" method="POST">
+                        <input type="hidden" name="id" value="{{.ID}}" />
+                        <button type="submit">Mark done</button>
+                    </form>
+                {{end}}
+            </li>
         {{else}}
             <li>No todos available</li>
         {{end}}
@@ -116,6 +137,64 @@ const indexTemplate = `
 </html>
 `;
 
+func markDoneHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// ၁။ Form မှ todo id ကို ယူမည်
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Failed to parse form", http.StatusBadRequest)
+		return
+	}
+
+	id, err := strconv.Atoi(r.FormValue("id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "Invalid todo id", http.StatusBadRequest)
+		return
+	}
+
+	jsonData, err := json.Marshal(map[string]bool{"done": true})
+	if err != nil {
+		http.Error(w, "Failed to encode request", http.StatusInternalServerError)
+		return
+	}
+
+	// ၂။ HTML form က PUT မပို့နိုင်သောကြောင့် frontend မှ backend ဆီ PUT /todos/<id> အဖြစ် ပြောင်းပို့မည်
+	req, err := http.NewRequest(
+		http.MethodPut,
+		fmt.Sprintf("%s/todos/%d", getBackendURL(), id),
+		bytes.NewBuffer(jsonData),
+	)
+	if err != nil {
+		http.Error(w, "Failed to create request", http.StatusInternalServerError)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("Error marking todo %d as done: %v", id, err)
+		http.Error(w, "Backend is unavailable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		http.Error(
+			w,
+			fmt.Sprintf("Backend returned status: %s", resp.Status),
+			http.StatusBadGateway,
+		)
+		return
+	}
+
+	// ၃။ စာရင်းအသစ်ပြန်ပြနိုင်ရန် GET "/" သို့ Redirect ပြန်လုပ်မည်
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
 
 func breakHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -292,6 +371,7 @@ func main() {
 	http.HandleFunc("/image.jpg", imageHandler)
 	http.HandleFunc("/break", breakHandler)
 	http.HandleFunc("/", indexHandler)
+	http.HandleFunc("/todos/done", markDoneHandler)
 
 	// Exercise 1.2 လိုအပ်ချက်: "Server started in port NNNN"
 	log.Printf("Server started in port %s\n", port)

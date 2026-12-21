@@ -15,4 +15,4 @@ resources:
 images:
   - name: HUGONAING/TODO-BACKEND          # <-- deployment.yaml ထဲက ယာယီနာမည်ကို ရှာမယ်
     newName: hugonaing/todo-backend   # <-- ဒီ Image အစစ်နဲ့ အစားထိုးမယ်
-    newTag: "4.2"
+    newTag: "4.5"

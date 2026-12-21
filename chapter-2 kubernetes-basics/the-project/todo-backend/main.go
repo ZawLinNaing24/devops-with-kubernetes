@@ -9,11 +9,14 @@ import (
 	"time"
 	"sync/atomic"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"strconv"
+	"strings"
 )
 
 type Todo struct {
 	ID   int    `json:"id"`
 	Text string `json:"text"`
+	Done bool   `json:"done"`   
 }
 
 var isHealthy atomic.Bool
@@ -50,12 +53,20 @@ func main() {
 	_, err = pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS todos (
 			id SERIAL PRIMARY KEY,
-			text TEXT NOT NULL
+			text TEXT NOT NULL,
+			done BOOLEAN NOT NULL DEFAULT false
 		)
 	`)
 	if err != nil {
 		log.Fatalf("Failed to create table: %v", err)
 	}
+
+	// For existing tables that were created without the done column
+	_, _ = pool.Exec(ctx, `
+		ALTER TABLE todos 
+		ADD COLUMN IF NOT EXISTS done BOOLEAN NOT NULL DEFAULT false
+	`)
+
 	// Database connection နှင့် table အဆင်ပြေပြီးမှ healthy ဖြစ်စေမည်
 	isHealthy.Store(true)
 
@@ -124,7 +135,7 @@ func main() {
 	http.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
 		if r.Method == http.MethodOptions {
@@ -139,7 +150,7 @@ func main() {
 
 		// GET Method: Database မှ Todo များကို SELECT လုပ်၍ ပြန်ထုတ်ပေးခြင်း
 		if r.Method == http.MethodGet {
-			rows, err := pool.Query(ctx, "SELECT id, text FROM todos ORDER BY id ASC")
+			rows, err := pool.Query(ctx, "SELECT id, text, done FROM todos ORDER BY id ASC")
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -149,7 +160,7 @@ func main() {
 			todos := []Todo{}
 			for rows.Next() {
 				var t Todo
-				if err := rows.Scan(&t.ID, &t.Text); err != nil {
+				if err := rows.Scan(&t.ID, &t.Text, &t.Done); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}
@@ -178,8 +189,8 @@ func main() {
 				return
 			}
 
-			query := `INSERT INTO todos (text) VALUES ($1) RETURNING id`
-			err := pool.QueryRow(ctx, query, newTodo.Text).Scan(&newTodo.ID)
+			query := `INSERT INTO todos (text, done) VALUES ($1, $2) RETURNING id`
+			err := pool.QueryRow(ctx, query, newTodo.Text, newTodo.Done).Scan(&newTodo.ID)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -189,6 +200,96 @@ func main() {
 			json.NewEncoder(w).Encode(newTodo)
 			return
 		}
+	})
+
+	// ===== /todos/{id}  (PUT update) =====
+	http.HandleFunc("/todos/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		if !isHealthy.Load() {
+			http.Error(w, "application is unhealthy", http.StatusServiceUnavailable)
+			return
+		}
+
+		// Extract ID from path: /todos/123 → "123"
+		path := strings.TrimPrefix(r.URL.Path, "/todos/")
+		path = strings.Trim(path, "/")
+		if path == "" {
+			http.Error(w, "Missing todo ID", http.StatusBadRequest)
+			return
+		}
+
+		id, err := strconv.Atoi(path)
+		if err != nil {
+			http.Error(w, "Invalid todo ID", http.StatusBadRequest)
+			return
+		}
+
+		// PUT - update todo (mainly for setting done = true)
+		if r.Method == http.MethodPut {
+			var updateData struct {
+				Text *string `json:"text"`
+				Done *bool   `json:"done"`
+			}
+
+			if err := json.NewDecoder(r.Body).Decode(&updateData); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+
+			// First check if the todo exists
+			var existing Todo
+			err := pool.QueryRow(ctx, "SELECT id, text, done FROM todos WHERE id = $1", id).
+				Scan(&existing.ID, &existing.Text, &existing.Done)
+			if err != nil {
+				http.Error(w, "Todo not found", http.StatusNotFound)
+				return
+			}
+
+			// Apply updates
+			newText := existing.Text
+			newDone := existing.Done
+
+			if updateData.Text != nil {
+				if len(*updateData.Text) > 140 {
+					http.Error(w, "Todo is too long (maximum 140 characters allowed)", http.StatusBadRequest)
+					return
+				}
+				newText = *updateData.Text
+			}
+			if updateData.Done != nil {
+				newDone = *updateData.Done
+			}
+
+			_, err = pool.Exec(ctx,
+				"UPDATE todos SET text = $1, done = $2 WHERE id = $3",
+				newText, newDone, id)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+
+			// Return the updated todo
+			updated := Todo{
+				ID:   id,
+				Text: newText,
+				Done: newDone,
+			}
+
+			log.Printf("INFO: Updated todo id=%d | done=%v", id, newDone)
+			json.NewEncoder(w).Encode(updated)
+			return
+		}
+
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	})
 
 	log.Println("Todo Backend listening on port 5000...")
